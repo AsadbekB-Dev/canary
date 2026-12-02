@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CANary · live dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #131820; --line: #222a36; --text: #e6ebf2; --dim: #7d8899;
+    --ok: #2fd27a; --bad: #ff4d5e; --warn: #ffb547; --bus: #4da3ff; --true: #e6ebf2;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 20px;
+           border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: .3px; }
+  header h1 span { color: var(--warn); }
+  header .sub { color: var(--dim); font-size: 13px; }
+  .defs { margin-left: auto; display: flex; gap: 8px; }
+  .pill { font: 600 12px var(--mono); padding: 6px 10px; border-radius: 5px; border: 1px solid var(--line);
+          color: var(--dim); background: #1c222c; letter-spacing: .3px; }
+  .pill.on  { color: var(--ok);  border-color: var(--ok);  background: rgba(47,210,122,.10); }
+  .pill.off { color: var(--bad); border-color: var(--bad); background: rgba(255,77,94,.12); }
+  #status { padding: 8px 16px; border-radius: 6px; font-weight: 700;
+            letter-spacing: .5px; font-size: 14px; transition: background .2s; }
+  .st-ok   { background: rgba(47,210,122,.15); color: var(--ok);  border: 1px solid var(--ok); }
+  .st-bad  { background: rgba(255,77,94,.18);  color: var(--bad); border: 1px solid var(--bad);
+             animation: pulse 0.8s infinite alternate; }
+  .st-warn { background: rgba(255,181,71,.15); color: var(--warn); border: 1px solid var(--warn); }
+  .st-off  { background: #1c222c; color: var(--dim); border: 1px solid var(--line); }
+  @keyframes pulse { from { opacity: 1; } to { opacity: .65; } }
+
+  main { display: grid; gap: 14px; padding: 14px 20px;
+         grid-template-columns: minmax(230px, 300px) minmax(0, 1fr) minmax(280px, 360px); }
+  @media (max-width: 1400px) {
+    .row2 { grid-template-columns: 1fr 1fr !important; }
+    .row2 > section:first-child { grid-column: 1 / span 2; }
+  }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .panel h2 { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--dim);
+              text-transform: uppercase; letter-spacing: 1px; }
+
+  .speeds { display: grid; gap: 12px; }
+  .speed .label { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; }
+  .speed .val { font: 700 52px/1 var(--mono); }
+  .speed .val small { font-size: 16px; color: var(--dim); font-weight: 400; }
+  #busSpeed { color: var(--bus); }
+  #offplan { font-size: 13px; padding: 6px 8px; border-radius: 4px; visibility: hidden;
+             background: rgba(255,181,71,.15); color: var(--warn); }
+  #mismatch { font-size: 13px; padding: 6px 8px; border-radius: 4px; visibility: hidden;
+              background: rgba(255,77,94,.15); color: var(--bad); }
+
+  .chartbox { grid-column: 2; grid-row: 1; }
+  canvas { width: 100%; height: 260px; display: block; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--dim); margin-top: 6px; }
+  .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; }
+
+  .feed { grid-column: 3; grid-row: 1 / span 2; display: flex; flex-direction: column; }
+  .feed { min-height: 0; }
+  /* height 0 + flex-grow: the feed fills the panel but never makes the page taller */
+  #feed { font: 12px/1.5 var(--mono); overflow: hidden; flex: 1 1 0; height: 0; min-height: 300px; }
+  #feed div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+              padding: 1px 0; border-bottom: 1px solid #181e27; }
+  .f-alert { color: var(--bad); } .f-block { color: var(--warn); font-weight: 700; }
+  .f-ok { color: var(--dim); } .f-attack { color: #ff8a95; } .f-learn { color: var(--bus); }
+
+  .dets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  #det-LEARNED { border-color: #3d5a80; }
+  #det-LEARNED b::after { content: " (AI)"; color: var(--bus); font-weight: 400; }
+  #det-LEARNED.hot b::after { color: var(--bad); }
+  .learn-note { display: block; font: 10px var(--mono); color: var(--bus); margin-top: 2px; }
+  #limp { font-size: 13px; padding: 6px 8px; border-radius: 4px; display: none;
+          background: rgba(255,181,71,.15); color: var(--warn); }
+  .det { border: 1px solid var(--line); border-radius: 6px; padding: 8px; text-align: center;
+         transition: all .15s; }
+  .det b { display: block; font-size: 12px; letter-spacing: .5px; }
+  .det span { font: 12px var(--mono); color: var(--dim); }
+  .det.hot { background: rgba(255,77,94,.2); border-color: var(--bad); }
+  .det.hot b { color: var(--bad); }
+  .blockbox { border: 1px solid var(--line); border-radius: 6px; padding: 8px; text-align: center; }
+  .blockbox b { display: block; font-size: 12px; letter-spacing: .5px; color: var(--warn); }
+  .blockbox span { font: 12px var(--mono); color: var(--dim); }
+
+  .row2 { grid-column: 1 / span 2; display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; }
+  .bar { margin: 7px 0; }
+  .bar .top { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); }
+  .bar .top b { color: var(--text); font: 12px var(--mono); }
+  .bar .track { height: 8px; background: #0d1117; border-radius: 4px; overflow: hidden; margin-top: 3px; }
+  .bar .fill { height: 100%; width: 0; background: var(--bus); transition: width .15s; }
+  .bar.other .fill { background: var(--bad); }
+  #rate { font: 700 30px var(--mono); }
+  #rate small { font-size: 13px; color: var(--dim); font-weight: 400; }
+
+  table { width: 100%; border-collapse: collapse; font: 12px var(--mono); table-layout: fixed; }
+  th, td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 6px; }
+  th:nth-child(1) { width: 38%; } th:nth-child(2) { width: 14%; }
+  th:nth-child(3) { width: 24%; } th:nth-child(4) { width: 24%; }
+  th { text-align: left; color: var(--dim); font-weight: 400; padding: 4px 0;
+       border-bottom: 1px solid var(--line); }
+  td { padding: 6px 0; border-bottom: 1px solid #181e27; }
+  td.miss-bad { color: var(--bad); font-weight: 700; }
+  td.miss-ok { color: var(--ok); }
+  .rtnote { color: var(--dim); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>CAN<span>ary</span></h1>
+    <div class="sub">Real-time CAN intrusion detection &amp; response on QNX</div>
+  </div>
+  <div class="defs">
+    <div class="pill" id="defBlock">IDS BLOCKING: ?</div>
+    <div class="pill" id="defRT">REAL-TIME PRIORITY: ?</div>
+  </div>
+  <div id="status" class="st-off">WAITING FOR TELEMETRY</div>
+</header>
+
+<main>
+  <section class="panel speeds">
+    <h2>Speed</h2>
+    <div class="speed"><div class="label">The network says</div>
+      <div class="val" id="busSpeed">--<small> km/h</small></div></div>
+    <div class="speed"><div class="label">The car is really doing</div>
+      <div class="val" id="trueSpeed">--<small> km/h</small></div></div>
+    <div id="mismatch">The network is lying about the speed</div>
+    <div id="offplan">The car is NOT doing what the driver wants</div>
+    <div id="limp">Engine ECU silent: LIMP MODE (engine at idle, brakes work)</div>
+    <div class="speed"><div class="label">The driver wants</div>
+      <div class="val" id="planSpeed" style="font-size:28px;color:var(--warn)">--<small> km/h</small></div></div>
+  </section>
+
+  <section class="panel chartbox">
+    <h2>Speed, last 60 seconds <span id="paused" style="display:none;color:var(--warn)">· PAUSED (press P)</span></h2>
+    <canvas id="chart"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--bus)"></i>What the network says</span>
+      <span><i style="background:var(--true)"></i>True speed</span>
+      <span><i style="background:var(--warn)"></i>What the driver wants (plan)</span>
+      <span><i style="background:rgba(255,77,94,.35);height:10px"></i>Attack detected</span>
+    </div>
+  </section>
+
+  <section class="panel feed">
+    <h2>IDS live feed</h2>
+    <div id="feed"></div>
+  </section>
+
+  <div class="row2">
+    <section class="panel">
+      <h2>Detectors</h2>
+      <div class="dets" id="dets"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Bus traffic</h2>
+      <div id="rate">--<small> msg/s</small></div>
+      <div id="idbars"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Real-time health</h2>
+      <table>
+        <thead><tr><th>Process</th><th>Prio</th><th>Max late</th><th>Missed</th></tr></thead>
+        <tbody id="rt"></tbody>
+      </table>
+      <div class="rtnote" id="rtnote">Missed = a 10 ms deadline the car never met (this 2 s / total). 1-2 now and then = emulator hiccup.</div>
+    </section>
+  </div>
+</main>
+
+<script>
+const DETS = ["UNKNOWN","CHECKSUM","RATE","COUNTER","PHYSICS","CONSIST","IMPOSTOR","LEARNED"];
+let learnState = "";            // "training 20/60 s" | "AI model ready"
+let limp = false;
+const IDS = [["0C0","ENGINE",100],["0D0","SPEED",50],["100","PEDALS",100],["1A0","BRAKES",100],["other","UNKNOWN",0]];
+const $ = id => document.getElementById(id);
+const MISS_ALARM = 10;
+
+// ---- state ----
+let lastTel = 0, lastAlert = 0, lastBlock = 0, lastMissAt = 0;
+let busSpeed = null, trueSpeed = null, planSpeed = null, telT = 0;
+let blockingOn = null;
+const detTotal = Object.fromEntries(DETS.map(d => [d, 0]));
+const detLast = Object.fromEntries(DETS.map(d => [d, 0]));
+let blocks = 0, dropped = 0;
+const rt = {};                 // name -> {prio, max, missed, total}
+const points = [];             // {t, bus, attack}   from telemetry (ms, QNX clock)
+const truePts = [];            // {t, v}             from the vehicle's own log
+// The drive plan, same formula as car.h (t = seconds since QNX booted)
+function planAt(ts) {
+  const t = ts - 60 * Math.floor(ts / 60);
+  if (t < 15) return t / 15 * 100;
+  if (t < 35) return 100;
+  if (t < 50) return 100 * (1 - (t - 35) / 15);
+  return 0;
+}
+
+// ---- build static bits ----
+$("dets").innerHTML = DETS.map(d =>
+  `<div class="det" id="det-${d}"><b>${d}</b><span id="detn-${d}">0</span></div>`).join("") +
+  `<div class="blockbox"><b>BLOCKED</b><span id="blocks">0 attackers</span></div>`;
+$("idbars").innerHTML = IDS.map(([k, name]) =>
+  `<div class="bar ${k === "other" ? "other" : ""}"><div class="top"><span>0x${k === "other" ? "???" : k} ${name}</span><b id="r-${k}">0</b></div>
+   <div class="track"><div class="fill" id="b-${k}"></div></div></div>`).join("");
+
+// ---- incoming data ----
+function onTel(m) {
+  lastTel = Date.now();
+  busSpeed = m.bus.speed;
+  $("busSpeed").innerHTML = busSpeed.toFixed(0) + "<small> km/h</small>";
+  $("rate").innerHTML = Math.round(m.rate).toLocaleString() + "<small> msg/s</small>";
+  for (const [k, , normal] of IDS) {
+    const v = m.per_id[k] || 0;
+    $("r-" + k).textContent = Math.round(v).toLocaleString();
+    const scale = k === "other" ? 1000 : normal * 2;     // normal rate = half bar
+    $("b-" + k).style.width = Math.min(100, v / scale * 100) + "%";
+  }
+  if (m.target !== undefined) {
+    planSpeed = m.target;
+    $("planSpeed").innerHTML = planSpeed.toFixed(0) + "<small> km/h</small>";
+  }
+  if (m.t < telT - 5) { points.length = 0; truePts.length = 0; }   // QEMU rebooted
+  telT = Math.max(telT, m.t);
+  points.push({ t: m.t * 1000, bus: busSpeed, attack: lastTel - lastAlert < 1500 });
+  while (points.length && telT * 1000 - points[0].t > 60000) points.shift();
+}
+
+function addFeed(line, cls) {
+  const feed = $("feed");
+  const d = document.createElement("div");
+  d.className = cls; d.textContent = line;
+  feed.prepend(d);
+  while (feed.children.length > 40) feed.lastChild.remove();
+}
+
+function onLog(tag, line) {
+  if (tag === "vehicle") {
+    const m = line.match(/TRUE speed\s+([\d.]+)/);
+    if (m) {
+      trueSpeed = parseFloat(m[1]);
+      limp = /LIMP/.test(line);
+      const tm = line.match(/\| t ([\d.]+)/);
+      if (tm) {
+        truePts.push({ t: parseFloat(tm[1]) * 1000, v: trueSpeed });
+        while (truePts.length && telT * 1000 - truePts[0].t > 60000) truePts.shift();
+      }
+      $("trueSpeed").innerHTML = trueSpeed.toFixed(0) + "<small> km/h</small>";
+    }
+    return;
+  }
+  if (tag === "timing") {
+    const m = line.match(/timing (\S+)\s+prio\s+(-?\d+) \| late avg\s+([\d.]+) us \| max\s+([\d.]+) us \| missed\s+(\d+) \(total (\d+)\)/);
+    if (m) {
+      rt[m[1]] = { prio: +m[2], max: +m[4], missed: +m[5], total: +m[6] };
+      // 1-2 misses = the emulator pausing for a moment (Windows underneath QEMU).
+      // A real CPU attack misses ~200 deadlines per 2 s, so alarm only at 10+.
+      if (+m[5] >= MISS_ALARM) lastMissAt = Date.now();
+      drawRT();
+    }
+    return;
+  }
+  // IDS lines
+  const now = Date.now();
+  let a;
+  if ((a = line.match(/LEARNED training (\d+)\/(\d+)/))) learnState = `training ${a[1]}/${a[2]} s`;
+  if (/LEARNED model (ready|loaded)/.test(line)) learnState = "model trained";
+  if (/^LEARNED (drivetrain|physics)/.test(line)) { addFeed(line, "f-learn"); return; }
+  if ((a = line.match(/ALERT\s+(\S+)/))) {
+    lastAlert = now;
+    const d = a[1];
+    if (d in detTotal) {
+      const x = line.match(/\(x(\d+)\)/);
+      detTotal[d] += x ? +x[1] : 1;
+      detLast[d] = now;
+    }
+    addFeed(line, "f-alert");
+  } else if (/BLOCK/.test(line) && /QUARANTINED/.test(line)) {
+    lastBlock = now; lastAlert = now; blocks++;
+    addFeed(line, "f-block");
+  } else if (/ATTACK/.test(line)) {
+    lastAlert = now;
+    addFeed(line, "f-attack");
+  } else {
+    const q = line.match(/(\d+) frames dropped/);
+    if (q) dropped = +q[1];
+    if (/canary_ids: watching/.test(line)) blockingOn = /BLOCK/.test(line);
+    if (/running detect-only/.test(line)) blockingOn = false;
+    if (/canary_ids: watching/.test(line)) {
+      blocks = 0; dropped = 0;
+      for (const d of DETS) detTotal[d] = 0;
+    }
+    addFeed(line, "f-ok");
+  }
+}
+
+function drawRT() {
+  $("rt").innerHTML = Object.entries(rt).map(([n, r]) =>
+    `<tr><td>${n}</td><td>${r.prio}</td><td>${r.max >= 1000 ? (r.max/1000).toFixed(1) + " ms" : r.max.toFixed(0) + " µs"}</td>
+     <td class="${r.missed >= MISS_ALARM ? "miss-bad" : "miss-ok"}">${r.missed} <span style="color:var(--dim)">/ ${r.total}</span></td></tr>`).join("");
+}
+
+// ---- status + chart, redrawn 10x a second ----
+function setStatus(text, cls) { const s = $("status"); s.textContent = text; s.className = cls; }
+
+function tick() {
+  const now = Date.now();
+  if (!lastTel || now - lastTel > 1500) {
+    setStatus(lastTel ? "NO TELEMETRY · SYSTEM STALLED?" : "WAITING FOR TELEMETRY", "st-off");
+  } else if (now - lastMissAt < 3000) {
+    setStatus("CPU ATTACK · CAR MISSING DEADLINES", "st-bad");
+  } else if (now - lastAlert < 2500) {
+    if (lastBlock && now - lastBlock < 15000) setStatus("ATTACK · ATTACKER QUARANTINED", "st-warn");
+    else setStatus("ATTACK DETECTED", "st-bad");
+  } else {
+    setStatus("BUS NORMAL", "st-ok");
+  }
+
+  for (const d of DETS) {
+    $("det-" + d).classList.toggle("hot", now - detLast[d] < 2000);
+    $("detn-" + d).textContent = detTotal[d].toLocaleString();
+  }
+  $("detn-LEARNED").innerHTML = detTotal.LEARNED.toLocaleString() +
+    (learnState ? `<span class="learn-note">${learnState}</span>` : "");
+  $("limp").style.display = limp ? "block" : "none";
+  $("blocks").textContent = `${blocks} attacker${blocks === 1 ? "" : "s"}` +
+    (dropped ? ` · ${dropped.toLocaleString()} frames dropped` : "");
+
+  const p1 = $("defBlock");
+  p1.textContent = "IDS BLOCKING: " + (blockingOn === null ? "?" : blockingOn ? "ON" : "OFF");
+  p1.className = "pill" + (blockingOn === null ? "" : blockingOn ? " on" : " off");
+  const ecus = ["driver", "ecu_engine", "ecu_brakes"].filter(n => rt[n]);
+  const rtOn = ecus.length ? ecus.every(n => rt[n].prio > 63) : null;
+  const p2 = $("defRT");
+  p2.textContent = "REAL-TIME PRIORITY: " + (rtOn === null ? "?" : rtOn ? "ON" : "OFF");
+  p2.className = "pill" + (rtOn === null ? "" : rtOn ? " on" : " off");
+
+  const offplan = trueSpeed !== null && planSpeed !== null && Math.abs(trueSpeed - planSpeed) > 20;
+  $("offplan").style.visibility = offplan ? "visible" : "hidden";
+
+  const lying = busSpeed !== null && trueSpeed !== null && Math.abs(busSpeed - trueSpeed) > 15;
+  $("mismatch").style.visibility = lying ? "visible" : "hidden";
+  $("busSpeed").style.color = lying ? "var(--bad)" : "var(--bus)";
+
+  if (!paused) drawChart(telT * 1000);
+}
+// P = freeze the chart (data keeps arriving), P again = live
+let paused = false;
+document.addEventListener("keydown", e => {
+  if (e.key === "p" || e.key === "P") {
+    paused = !paused;
+    $("paused").style.display = paused ? "inline" : "none";
+  }
+});
+
+function drawChart(now) {
+  const c = $("chart"), dpr = window.devicePixelRatio || 1;
+  const W = c.clientWidth, H = c.clientHeight;
+  if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const L = 36, B = 18, maxV = 220;
+  const x = t => L + (W - L) * (1 - (now - t) / 60000);
+  const y = v => (H - B) * (1 - v / maxV);
+
+  g.fillStyle = "rgba(255,77,94,.18)";             // attack shading
+  for (const p of points) if (p.attack) g.fillRect(x(p.t) - 1, 0, 3, H - B);
+
+  g.strokeStyle = "#222a36"; g.fillStyle = "#7d8899"; g.font = "11px Consolas, monospace";
+  for (const v of [0, 50, 100, 150, 200]) {
+    g.beginPath(); g.moveTo(L, y(v)); g.lineTo(W, y(v)); g.stroke();
+    g.fillText(v, 4, y(v) + 4);
+  }
+  g.fillText("-60 s", L, H - 4); g.fillText("now", W - 26, H - 4);
+
+  const line = (arr, key, color, width) => {
+    g.strokeStyle = color; g.lineWidth = width; g.beginPath();
+    let started = false, prevT = 0;
+    for (const p of arr) {
+      if (p[key] === null || p.t - prevT > 1000) started = false;   // gap: no data, don't fake a line
+      prevT = p.t;
+      if (p[key] === null) continue;
+      const px = x(p.t), py = y(Math.min(p[key], maxV));
+      if (!started) { g.moveTo(px, py); started = true; } else g.lineTo(px, py);
+    }
+    g.stroke(); g.lineWidth = 1;
+  };
+  const planPts = [];
+  for (let k = 0; k <= 240; k++) {
+    const t = now - 60000 + k * 250;
+    planPts.push({ t, v: planAt(t / 1000) });
+  }
+  g.setLineDash([6, 4]); line(planPts, "v", "#ffb547", 1.5); g.setLineDash([]);
+  line(truePts, "v", "#e6ebf2", 2);
+  line(points, "bus", "#4da3ff", 2);
+}
+setInterval(tick, 100);
+
+// ---- connect ----
+const es = new EventSource("/events");
+es.onmessage = e => {
+  const m = JSON.parse(e.data);
+  if ("log" in m) onLog(m.log, m.line); else onTel(m);
+};
+</script>
+</body>
+</html>
