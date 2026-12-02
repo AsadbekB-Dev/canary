@@ -1,0 +1,7 @@
+# build output
+build/
+# local backups
+backup-*/
+__pycache__/
+*.o
+learned_sim
