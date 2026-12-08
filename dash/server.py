@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 clients = []            # one queue per open browser tab
 clients_lock = threading.Lock()
 recent_logs = []        # last log lines, so a freshly opened tab isn't empty
+sticky_logs = []        # IDS startup lines (blocking on/off, model loaded): always replayed
 latest = {"line": None}
 
 
@@ -44,6 +45,13 @@ def read_stdin():
         except ValueError:
             continue
         if "log" in msg:
+            text = msg.get("line", "")
+            if "canary_ids: watching" in text:
+                sticky_logs.clear()          # a new IDS run starts over
+            if ("canary_ids:" in text or "LEARNED drivetrain" in text
+                    or "LEARNED physics" in text or "LEARNED model" in text):
+                sticky_logs.append(line)
+                del sticky_logs[:-10]
             recent_logs.append(line)
             del recent_logs[:-60]
         else:
@@ -72,6 +80,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
             q = queue.Queue(maxsize=500)
+            for line in list(sticky_logs):
+                if line not in recent_logs:
+                    q.put_nowait(line)
             for line in list(recent_logs):
                 q.put_nowait(line)
             if latest["line"]:
