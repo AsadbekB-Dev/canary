@@ -32,19 +32,21 @@
  */
 static int rogue_active(void)
 {
-    static double until = 0;
+    static long until = 0;
     static unsigned checks = 0;
     if (checks++ % 10 == 0) {                /* look for the note every 100 ms */
         FILE *fp = fopen(ROGUE_FILE, "r");
         until = 0;
         if (fp != NULL) {
-            if (fscanf(fp, "%lf", &until) != 1) {
+            if (fscanf(fp, "%ld", &until) != 1) {
                 until = 0;
             }
             fclose(fp);
         }
     }
-    return mono_s() < until;
+    /* calendar-clock end time; ignore anything claiming over an hour (stale) */
+    long left = until - (long)time(NULL);
+    return left > 0 && left <= 3600;
 }
 
 int main(void)

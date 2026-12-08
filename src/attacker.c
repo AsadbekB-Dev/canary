@@ -232,7 +232,9 @@ static void do_rogue(double seconds)
         perror("attacker: can't plant the rogue firmware note");
         exit(1);
     }
-    fprintf(fp, "%.3f\n", mono_s() + seconds);
+    /* end time on the real (calendar) clock: unlike the uptime clock it does
+     * not restart from 0 when QNX reboots, so an old note can't come back */
+    fprintf(fp, "%ld\n", (long)time(NULL) + (long)seconds);
     fclose(fp);
     printf("attacker: ROGUE ECU, the engine ECU is compromised for %.0f s: it ignores "
            "the pedal and opens the throttle (no fake frames, real sender)\n", seconds);
