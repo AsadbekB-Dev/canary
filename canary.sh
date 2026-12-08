@@ -65,6 +65,8 @@ do_up() {
     local PRIO=""
     if [ "${1:-}" = "--rt" ]; then PRIO="CANARY_PRIO=70"; fi
     do_down
+    # clear any leftover rogue-ecu note, so a restarted car never starts "hacked"
+    as_root "rm -f /tmp/canary_rogue; true"
     # nohup + no terminal input/output, so the car keeps running after SSH disconnects
     as_root "mkdir -p $DIR/log && cd $DIR &&
         N=\$(command -v nohup || true)

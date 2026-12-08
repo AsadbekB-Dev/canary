@@ -4,7 +4,7 @@
 
 CANary watches every message on a car's CAN network, catches attacks with seven rule-based detectors plus an on-device machine-learning model, and cuts the attacker off at the bus within a millisecond, while QNX's real-time scheduler keeps the car's own computers on schedule even when malware tries to starve them.
 
-> 🎥 **Demo video:** _coming soon_
+> 🎥 **Demo video (under 3 min):** https://youtu.be/NzqG52zal8s  
 > Category: **Automotive & Mobility** · Target: **QNX 8.0 on QEMU (x86_64)** · Language: **C** (dashboard: Python + HTML)
 
 ---
